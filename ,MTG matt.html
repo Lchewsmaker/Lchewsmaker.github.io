@@ -1,0 +1,2021 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Custom Card Playmat & Mapper</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', sans-serif;
+      background-color: #0f172a;
+    }
+
+    /* Mat Surface Themes */
+    .mat-slate {
+      background-color: #1e293b;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+
+    .mat-felt {
+      background-color: #14532d;
+      background-image: 
+        radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px),
+        radial-gradient(circle at 50% 50%, rgba(34, 197, 94, 0.14), rgba(5, 46, 22, 0.45));
+      background-size: 20px 20px, 100% 100%;
+    }
+
+    .mat-grid {
+      background-color: #f8fafc;
+      background-image: 
+        linear-gradient(to right, rgba(148, 163, 184, 0.25) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.25) 1px, transparent 1px);
+      background-size: 32px 32px;
+    }
+
+    .mat-wood {
+      background-color: #451a03;
+      background-image: 
+        repeating-linear-gradient(90deg, rgba(255,255,255,0.02) 0px, rgba(255,255,255,0.02) 2px, transparent 2px, transparent 12px),
+        radial-gradient(circle at 50% 40%, rgba(180, 83, 9, 0.28), rgba(28, 10, 0, 0.65));
+    }
+
+    .mat-midnight {
+      background-color: #090d16;
+      background-image: 
+        linear-gradient(to right, rgba(56, 189, 248, 0.08) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(56, 189, 248, 0.08) 1px, transparent 1px);
+      background-size: 40px 40px;
+    }
+
+    /* GPU-Accelerated World Layer */
+    #world {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 1px;
+      height: 1px;
+      transform-origin: 0 0;
+      backface-visibility: hidden;
+    }
+
+    body.is-interacting #world,
+    body.is-interacting .play-card.dragging {
+      will-change: transform;
+    }
+
+    /* Pause heavy backdrop blurs during active drag/pan for locked 60fps+ */
+    body.is-interacting .glass-panel {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      background-color: rgba(15, 23, 42, 0.97) !important;
+    }
+
+    /* Hardware-Accelerated Card Styling (Zero left/top reflows) */
+    .play-card {
+      position: absolute;
+      left: 0;
+      top: 0;
+      transform-origin: center center;
+      cursor: grab;
+      border-radius: 10px;
+      box-shadow: 0 6px 14px -3px rgba(0, 0, 0, 0.45);
+      touch-action: none;
+      contain: layout style paint;
+      backface-visibility: hidden;
+    }
+
+    .play-card img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 10px;
+      pointer-events: none;
+      image-rendering: auto;
+    }
+
+    .play-card:hover {
+      outline: 2px solid rgba(56, 189, 248, 0.7);
+      outline-offset: -1px;
+    }
+
+    .play-card.selected {
+      outline: 3px solid #38bdf8;
+      outline-offset: -1px;
+      box-shadow: 0 12px 24px -4px rgba(0, 0, 0, 0.65);
+    }
+
+    .play-card.dragging {
+      cursor: grabbing;
+      outline: 3px solid #38bdf8;
+      outline-offset: -1px;
+      box-shadow: 0 16px 32px -6px rgba(0, 0, 0, 0.75);
+      z-index: 99999 !important;
+    }
+
+    .play-card.locked {
+      cursor: default;
+    }
+
+    /* Zone Styling (Transform-positioned) */
+    .play-zone {
+      position: absolute;
+      left: 0;
+      top: 0;
+      border: 2px dashed rgba(148, 163, 184, 0.5);
+      background-color: rgba(15, 23, 42, 0.16);
+      border-radius: 14px;
+      cursor: move;
+      touch-action: none;
+      contain: layout style;
+    }
+
+    .mat-grid .play-zone {
+      border-color: rgba(71, 85, 105, 0.45);
+      background-color: rgba(226, 232, 240, 0.45);
+    }
+
+    .play-zone:hover, .play-zone.selected {
+      border-color: #38bdf8;
+      background-color: rgba(56, 189, 248, 0.08);
+    }
+
+    .zone-resize-handle {
+      position: absolute;
+      right: 4px;
+      bottom: 4px;
+      width: 16px;
+      height: 16px;
+      cursor: nwse-resize;
+      border-radius: 4px;
+      background: rgba(56, 189, 248, 0.85);
+      opacity: 0;
+      transition: opacity 0.12s;
+    }
+
+    .play-zone:hover .zone-resize-handle,
+    .play-zone.selected .zone-resize-handle {
+      opacity: 1;
+    }
+
+    /* Sticky Mapping Notes */
+    .play-note {
+      position: absolute;
+      left: 0;
+      top: 0;
+      min-width: 160px;
+      max-width: 280px;
+      border-radius: 12px;
+      padding: 10px 12px;
+      cursor: grab;
+      box-shadow: 0 8px 18px -4px rgba(0, 0, 0, 0.45);
+      touch-action: none;
+      contain: layout style;
+    }
+
+    .play-note:active {
+      cursor: grabbing;
+    }
+
+    .play-note.selected {
+      outline: 2px solid #38bdf8;
+    }
+
+    /* Marquee Selection Box */
+    #marqueeBox {
+      position: fixed;
+      border: 1.5px solid #38bdf8;
+      background-color: rgba(56, 189, 248, 0.14);
+      border-radius: 4px;
+      pointer-events: none;
+      z-index: 45;
+      display: none;
+    }
+
+    /* Custom Scrollbar for popovers */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.4);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="text-slate-100">
+
+  <!-- Hidden File Inputs -->
+  <input type="file" id="cardUploadInput" accept="image/*" multiple class="hidden" />
+  <input type="file" id="folderUploadInput" webkitdirectory directory multiple class="hidden" />
+  <input type="file" id="layoutUploadInput" accept=".json,application/json" class="hidden" />
+
+  <!-- Marquee Multi-Select Rectangle -->
+  <div id="marqueeBox"></div>
+
+  <!-- Top Floating Control Bar -->
+  <header class="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[97%] max-w-7xl pointer-events-none">
+    <div class="glass-panel pointer-events-auto bg-slate-900/90 backdrop-blur-md border border-slate-700/80 shadow-2xl rounded-2xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+      
+      <!-- Left: Brand + Primary Uploads + Zones/Notes -->
+      <div class="flex items-center gap-1.5 sm:gap-2">
+        <div class="flex items-center gap-2 pr-2 border-r border-slate-700/80">
+          <div class="w-8 h-8 rounded-xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-400">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <rect x="3" y="4" width="13" height="17" rx="2"></rect>
+              <path d="M8 2h11a2 2 0 0 1 2 2v15"></path>
+            </svg>
+          </div>
+          <div class="hidden sm:flex flex-col leading-none">
+            <span class="font-semibold text-sm tracking-tight">CardMat</span>
+            <span id="perfStatsBadge" class="text-[10px] font-mono text-emerald-400 mt-0.5">0 cards • 60 FPS</span>
+          </div>
+        </div>
+
+        <button id="uploadCardsBtn" class="flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 active:scale-95 text-slate-950 font-semibold text-xs sm:text-sm px-3 py-2 rounded-xl transition shadow-md cursor-pointer" title="Select multiple card images">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+          </svg>
+          <span>Cards</span>
+        </button>
+
+        <button id="uploadFolderBtn" class="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 font-medium text-xs sm:text-sm px-3 py-2 rounded-xl transition cursor-pointer" title="Upload an entire folder of card images at once">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/>
+          </svg>
+          <span class="hidden md:inline">Folder</span>
+        </button>
+
+        <button id="addZoneBtn" title="Add a labeled mat zone to group or map cards" class="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs sm:text-sm font-medium px-2.5 py-2 rounded-xl transition cursor-pointer">
+          <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <rect x="3" y="3" width="18" height="18" rx="3" stroke-dasharray="4 3"></rect>
+          </svg>
+          <span class="hidden lg:inline">+ Zone</span>
+        </button>
+
+        <button id="addNoteBtn" title="Add a sticky text note for mapping rules or trees" class="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs sm:text-sm font-medium px-2.5 py-2 rounded-xl transition cursor-pointer">
+          <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/>
+          </svg>
+          <span class="hidden lg:inline">+ Note</span>
+        </button>
+      </div>
+
+      <!-- Center: Mat Customization & View Controls -->
+      <div class="flex items-center gap-1.5 sm:gap-2">
+        <!-- Mat Surface Selector -->
+        <div class="flex items-center bg-slate-800/90 border border-slate-700/80 rounded-xl p-1 gap-1" title="Mat Surface Style">
+          <button data-theme="mat-slate" class="theme-btn w-5 h-5 sm:w-6 sm:h-6 rounded-lg bg-slate-700 border-2 border-sky-400 transition cursor-pointer" title="Clean Slate"></button>
+          <button data-theme="mat-felt" class="theme-btn w-5 h-5 sm:w-6 sm:h-6 rounded-lg bg-emerald-800 border-2 border-transparent hover:border-slate-400 transition cursor-pointer" title="Tabletop Felt"></button>
+          <button data-theme="mat-wood" class="theme-btn w-5 h-5 sm:w-6 sm:h-6 rounded-lg bg-amber-900 border-2 border-transparent hover:border-slate-400 transition cursor-pointer" title="Warm Wood"></button>
+          <button data-theme="mat-grid" class="theme-btn w-5 h-5 sm:w-6 sm:h-6 rounded-lg bg-slate-100 border-2 border-transparent hover:border-slate-400 transition cursor-pointer" title="Blueprint Grid"></button>
+          <button data-theme="mat-midnight" class="theme-btn w-5 h-5 sm:w-6 sm:h-6 rounded-lg bg-slate-950 border-2 border-transparent hover:border-slate-400 transition cursor-pointer" title="Midnight Dark"></button>
+        </div>
+
+        <!-- Snap to Grid Toggle -->
+        <button id="snapToggleBtn" title="Toggle Grid Snapping" class="flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700 text-xs font-medium transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path d="M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18"/>
+          </svg>
+          <span class="hidden xl:inline">Snap: Off</span>
+        </button>
+
+        <!-- Card Size Slider -->
+        <div class="hidden sm:flex items-center gap-2 bg-slate-800/90 border border-slate-700/80 rounded-xl px-2.5 py-1.5" title="Default / Selected Card Scale">
+          <span class="text-[11px] text-slate-400 font-medium">Scale</span>
+          <input id="cardScaleSlider" type="range" min="70" max="300" value="150" class="w-16 md:w-20 accent-sky-400 cursor-pointer" />
+        </div>
+
+        <!-- Zoom & Fit All Controls -->
+        <div class="flex items-center bg-slate-800/90 border border-slate-700/80 rounded-xl p-0.5">
+          <button id="zoomOutBtn" class="p-1.5 hover:bg-slate-700 rounded-lg text-slate-300 transition cursor-pointer" title="Zoom Out">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+          </button>
+          <span id="zoomLabel" class="text-xs font-mono px-1.5 text-slate-300 min-w-[44px] text-center">100%</span>
+          <button id="zoomInBtn" class="p-1.5 hover:bg-slate-700 rounded-lg text-slate-300 transition cursor-pointer" title="Zoom In">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <button id="fitAllBtn" class="p-1.5 hover:bg-slate-700 rounded-lg text-sky-400 hover:text-sky-300 transition cursor-pointer text-[11px] font-semibold px-2" title="Zoom & Center to Fit All Cards">
+            Fit All
+          </button>
+        </div>
+      </div>
+
+      <!-- Right: Save / Load / Clear -->
+      <div class="flex items-center gap-1.5">
+        <button id="saveLayoutBtn" title="Download layout & optimized cards as a JSON file" class="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium px-2.5 py-2 rounded-xl transition cursor-pointer">
+          <svg class="w-3.5 h-3.5 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/>
+          </svg>
+          <span class="hidden sm:inline">Export</span>
+        </button>
+
+        <button id="loadLayoutBtn" title="Import a previously exported JSON layout" class="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium px-2.5 py-2 rounded-xl transition cursor-pointer">
+          <svg class="w-3.5 h-3.5 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M17 8l-5-5-5 5M12 3v12"/>
+          </svg>
+          <span class="hidden sm:inline">Import</span>
+        </button>
+
+        <button id="clearMatBtn" title="Clear all cards from the mat" class="flex items-center gap-1 bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-xs font-medium px-2.5 py-2 rounded-xl transition cursor-pointer">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M9 7V4a1 1 0 011-1h4a1 1 0 011 1v3M4 7h16"/>
+          </svg>
+          <span class="hidden md:inline">Clear</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Floating Selected Card Action Pill -->
+  <div id="selectionToolbar" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 hidden">
+    <div class="glass-panel bg-slate-900/95 backdrop-blur-md border border-slate-700 shadow-2xl rounded-2xl px-3 py-2 flex items-center gap-1.5 text-xs">
+      <span id="selectedCountBadge" class="px-2 py-1 rounded-lg bg-sky-500/20 text-sky-300 font-semibold mr-1">1 Card</span>
+
+      <button id="rotateLeftBtn" class="p-2 hover:bg-slate-800 rounded-xl text-slate-200 transition cursor-pointer" title="Rotate -90° (Q)">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+      </button>
+
+      <button id="rotateRightBtn" class="p-2 hover:bg-slate-800 rounded-xl text-slate-200 transition cursor-pointer" title="Rotate +90° / Tap (E or Double-Click)">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+      </button>
+
+      <button id="flipCardBtn" class="px-2.5 py-1.5 hover:bg-slate-800 rounded-xl text-slate-200 font-medium transition cursor-pointer flex items-center gap-1" title="Flip Face Up / Face Down (F)">
+        <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+        <span>Flip</span>
+      </button>
+
+      <button id="duplicateCardBtn" class="px-2.5 py-1.5 hover:bg-slate-800 rounded-xl text-slate-200 font-medium transition cursor-pointer flex items-center gap-1" title="Duplicate Card (Ctrl+D)">
+        <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        <span class="hidden sm:inline">Duplicate</span>
+      </button>
+
+      <button id="arrangeGridBtn" class="px-2.5 py-1.5 hover:bg-slate-800 rounded-xl text-sky-300 font-medium transition cursor-pointer" title="Tidy Selected Cards into a Neat Row/Grid">
+        Tidy
+      </button>
+
+      <button id="sendBackBtn" class="px-2.5 py-1.5 hover:bg-slate-800 rounded-xl text-slate-200 font-medium transition cursor-pointer" title="Send Behind Other Cards">
+        Back
+      </button>
+
+      <button id="lockCardBtn" class="p-2 hover:bg-slate-800 rounded-xl text-slate-200 transition cursor-pointer" title="Lock / Unlock Position">
+        <svg id="lockIcon" class="w-4 h-4 text-slate-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      </button>
+
+      <div class="w-px h-5 bg-slate-700 mx-0.5"></div>
+
+      <button id="deleteSelectedBtn" class="p-2 hover:bg-rose-500/20 text-rose-400 rounded-xl transition cursor-pointer" title="Delete Selected (Del / Backspace)">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Full-Screen Drag & Drop File Overlay -->
+  <div id="fileDropOverlay" class="fixed inset-0 z-50 bg-sky-950/80 backdrop-blur-sm border-4 border-dashed border-sky-400 hidden items-center justify-center pointer-events-none">
+    <div class="bg-slate-900/95 px-8 py-6 rounded-3xl shadow-2xl border border-sky-400/50 text-center">
+      <div class="w-14 h-14 mx-auto mb-3 rounded-2xl bg-sky-500/20 text-sky-400 flex items-center justify-center">
+        <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+        </svg>
+      </div>
+      <h2 class="text-xl font-bold text-white">Drop Your Card Images Here</h2>
+      <p class="text-sm text-slate-300 mt-1">Automatically GPU-optimized for 60fps+ performance</p>
+    </div>
+  </div>
+
+  <!-- Upload Optimization Progress Pill -->
+  <div id="uploadProgressPill" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 hidden bg-slate-900/95 border border-sky-500/50 text-sky-200 text-xs font-medium px-4 py-2 rounded-full shadow-2xl items-center gap-2">
+    <span class="w-2.5 h-2.5 rounded-full bg-sky-400 animate-ping"></span>
+    <span id="uploadProgressText">Optimizing card textures...</span>
+  </div>
+
+  <!-- Custom Modal Dialog (replaces alert/confirm) -->
+  <div id="modalBackdrop" class="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs hidden items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-sm w-full p-5 shadow-2xl">
+      <h3 id="modalTitle" class="text-base font-bold text-white">Confirm Action</h3>
+      <p id="modalMessage" class="text-sm text-slate-300 mt-2">Are you sure?</p>
+      <div id="modalInputWrapper" class="mt-3 hidden">
+        <input id="modalTextInput" type="text" class="w-full bg-slate-800 border border-slate-600 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-sky-400" placeholder="Enter text..." />
+      </div>
+      <div class="mt-5 flex justify-end gap-2">
+        <button id="modalCancelBtn" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition cursor-pointer">Cancel</button>
+        <button id="modalConfirmBtn" class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-semibold transition cursor-pointer">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed top-20 right-4 z-50 bg-slate-900/95 border border-slate-700 text-slate-100 text-xs font-medium px-4 py-2.5 rounded-xl shadow-xl opacity-0 pointer-events-none transition-opacity duration-200">
+    Toast message
+  </div>
+
+  <!-- Main Interactive Tabletop Viewport -->
+  <main id="viewport" class="w-full h-full relative overflow-hidden mat-slate cursor-grab">
+    <!-- GPU Transformable World Layer -->
+    <div id="world">
+      <!-- Zones Layer -->
+      <div id="zonesLayer"></div>
+      <!-- Sticky Notes Layer -->
+      <div id="notesLayer"></div>
+      <!-- Cards Layer -->
+      <div id="cardsLayer"></div>
+    </div>
+
+    <!-- Subtle Bottom-Left Help Hint -->
+    <div id="helpHint" class="fixed bottom-4 left-4 z-30 bg-slate-900/80 border border-slate-700/60 text-slate-300 text-[11px] px-3 py-1.5 rounded-xl pointer-events-none hidden sm:block">
+      Drag cards • Shift+Drag empty mat to box-select • Space+Drag or Drag mat to pan • Scroll to zoom • Double-click card to rotate 90°
+    </div>
+  </main>
+
+  <script>
+    /**
+     * High-Performance Custom Card Playmat & Mapper
+     * Features:
+     * - Async createImageBitmap downscaling (max 600px, WebP/JPEG 0.85) + ObjectURL blob caching
+     * - Exclusively GPU translate3d() + rAF batched pointer tracking (zero layout reflows)
+     * - IndexedDB persistence for hundreds of cards without storage quota crashes
+     * - Folder upload (webkitdirectory), Marquee box selection, Sticky Notes, and Zones
+     */
+    (function () {
+      // --- Constants & Configuration ---
+      const MAX_TEXTURE_EDGE = 600;
+      const TEXTURE_QUALITY = 0.85;
+      const DB_NAME = 'CardMatHighPerfDB';
+      const DB_VERSION = 1;
+      const STORE_NAME = 'workspace';
+
+      // --- State Management ---
+      const state = {
+        cards: [], // { id, name, blob, objectUrl, x, y, width, rotation, flipped, locked, zIndex }
+        zones: [], // { id, label, x, y, width, height }
+        notes: [], // { id, text, color, x, y }
+        selectedCardIds: new Set(),
+        selectedZoneId: null,
+        selectedNoteId: null,
+        theme: 'mat-slate',
+        snapToGrid: false,
+        gridSize: 24,
+        defaultCardWidth: 150,
+        topZIndex: 10,
+        isSpacePressed: false,
+        camera: {
+          x: 0,
+          y: 0,
+          zoom: 1
+        }
+      };
+
+      // --- DOM References ---
+      const viewport = document.getElementById('viewport');
+      const world = document.getElementById('world');
+      const cardsLayer = document.getElementById('cardsLayer');
+      const zonesLayer = document.getElementById('zonesLayer');
+      const notesLayer = document.getElementById('notesLayer');
+      const marqueeBox = document.getElementById('marqueeBox');
+      const perfStatsBadge = document.getElementById('perfStatsBadge');
+
+      const cardUploadInput = document.getElementById('cardUploadInput');
+      const folderUploadInput = document.getElementById('folderUploadInput');
+      const layoutUploadInput = document.getElementById('layoutUploadInput');
+      const uploadCardsBtn = document.getElementById('uploadCardsBtn');
+      const uploadFolderBtn = document.getElementById('uploadFolderBtn');
+      const addZoneBtn = document.getElementById('addZoneBtn');
+      const addNoteBtn = document.getElementById('addNoteBtn');
+      const snapToggleBtn = document.getElementById('snapToggleBtn');
+      const cardScaleSlider = document.getElementById('cardScaleSlider');
+      const zoomInBtn = document.getElementById('zoomInBtn');
+      const zoomOutBtn = document.getElementById('zoomOutBtn');
+      const fitAllBtn = document.getElementById('fitAllBtn');
+      const zoomLabel = document.getElementById('zoomLabel');
+
+      const saveLayoutBtn = document.getElementById('saveLayoutBtn');
+      const loadLayoutBtn = document.getElementById('loadLayoutBtn');
+      const clearMatBtn = document.getElementById('clearMatBtn');
+
+      const selectionToolbar = document.getElementById('selectionToolbar');
+      const selectedCountBadge = document.getElementById('selectedCountBadge');
+      const rotateLeftBtn = document.getElementById('rotateLeftBtn');
+      const rotateRightBtn = document.getElementById('rotateRightBtn');
+      const flipCardBtn = document.getElementById('flipCardBtn');
+      const duplicateCardBtn = document.getElementById('duplicateCardBtn');
+      const arrangeGridBtn = document.getElementById('arrangeGridBtn');
+      const sendBackBtn = document.getElementById('sendBackBtn');
+      const lockCardBtn = document.getElementById('lockCardBtn');
+      const deleteSelectedBtn = document.getElementById('deleteSelectedBtn');
+
+      const fileDropOverlay = document.getElementById('fileDropOverlay');
+      const uploadProgressPill = document.getElementById('uploadProgressPill');
+      const uploadProgressText = document.getElementById('uploadProgressText');
+      const toastEl = document.getElementById('toast');
+
+      // Modal elements
+      const modalBackdrop = document.getElementById('modalBackdrop');
+      const modalTitle = document.getElementById('modalTitle');
+      const modalMessage = document.getElementById('modalMessage');
+      const modalInputWrapper = document.getElementById('modalInputWrapper');
+      const modalTextInput = document.getElementById('modalTextInput');
+      const modalCancelBtn = document.getElementById('modalCancelBtn');
+      const modalConfirmBtn = document.getElementById('modalConfirmBtn');
+
+      // DOM Element Maps for O(1) lookup without full re-renders
+      const cardDomMap = new Map();
+      const zoneDomMap = new Map();
+      const noteDomMap = new Map();
+
+      // --- Live FPS & Card Count Monitor ---
+      let fpsFrames = 0;
+      let lastFpsTime = performance.now();
+      let currentFps = 60;
+
+      function updatePerfStatsDisplay() {
+        if (perfStatsBadge) {
+          perfStatsBadge.textContent = `${state.cards.length} card${state.cards.length === 1 ? '' : 's'} • ${currentFps} FPS`;
+        }
+      }
+
+      function fpsLoop(now) {
+        fpsFrames++;
+        if (now - lastFpsTime >= 600) {
+          currentFps = Math.min(144, Math.round((fpsFrames * 1000) / (now - lastFpsTime)));
+          fpsFrames = 0;
+          lastFpsTime = now;
+          updatePerfStatsDisplay();
+        }
+        requestAnimationFrame(fpsLoop);
+      }
+      requestAnimationFrame(fpsLoop);
+
+      // --- Utility Functions ---
+      function generateId(prefix = 'item') {
+        return `${prefix}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      }
+
+      let toastTimer = null;
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.remove('opacity-0');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastEl.classList.add('opacity-0');
+        }, 2300);
+      }
+
+      function showDialog({ title, message, showInput = false, defaultValue = '', confirmText = 'Confirm' }) {
+        return new Promise((resolve) => {
+          modalTitle.textContent = title;
+          modalMessage.textContent = message;
+          modalConfirmBtn.textContent = confirmText;
+
+          if (showInput) {
+            modalInputWrapper.classList.remove('hidden');
+            modalTextInput.value = defaultValue;
+            setTimeout(() => modalTextInput.focus(), 50);
+          } else {
+            modalInputWrapper.classList.add('hidden');
+          }
+
+          modalBackdrop.classList.remove('hidden');
+          modalBackdrop.classList.add('flex');
+
+          const cleanup = (result) => {
+            modalBackdrop.classList.add('hidden');
+            modalBackdrop.classList.remove('flex');
+            modalConfirmBtn.onclick = null;
+            modalCancelBtn.onclick = null;
+            modalTextInput.onkeydown = null;
+            resolve(result);
+          };
+
+          modalConfirmBtn.onclick = () => cleanup(showInput ? modalTextInput.value : true);
+          modalCancelBtn.onclick = () => cleanup(null);
+          modalTextInput.onkeydown = (e) => {
+            if (e.key === 'Enter') cleanup(modalTextInput.value);
+            if (e.key === 'Escape') cleanup(null);
+          };
+        });
+      }
+
+      function snapValue(val) {
+        if (!state.snapToGrid) return val;
+        return Math.round(val / state.gridSize) * state.gridSize;
+      }
+
+      function screenToWorld(clientX, clientY) {
+        const rect = viewport.getBoundingClientRect();
+        return {
+          x: (clientX - rect.left - state.camera.x) / state.camera.zoom,
+          y: (clientY - rect.top - state.camera.y) / state.camera.zoom
+        };
+      }
+
+      // --- GPU Transform Helpers (Zero Reflows) ---
+      function applyCardTransform(el, card) {
+        el.style.transform = `translate3d(${card.x}px, ${card.y}px, 0) rotate(${card.rotation}deg)`;
+      }
+
+      function applyZoneTransform(el, zone) {
+        el.style.transform = `translate3d(${zone.x}px, ${zone.y}px, 0)`;
+        el.style.width = `${zone.width}px`;
+        el.style.height = `${zone.height}px`;
+      }
+
+      function applyNoteTransform(el, note) {
+        el.style.transform = `translate3d(${note.x}px, ${note.y}px, 0)`;
+      }
+
+      let cameraRafPending = false;
+      function scheduleCameraUpdate() {
+        if (cameraRafPending) return;
+        cameraRafPending = true;
+        requestAnimationFrame(() => {
+          cameraRafPending = false;
+          world.style.transform = `translate3d(${state.camera.x}px, ${state.camera.y}px, 0) scale(${state.camera.zoom})`;
+          zoomLabel.textContent = `${Math.round(state.camera.zoom * 100)}%`;
+        });
+      }
+
+      function setZoom(newZoom, pivotClientX, pivotClientY) {
+        const clamped = Math.min(2.5, Math.max(0.2, newZoom));
+        const rect = viewport.getBoundingClientRect();
+        const px = (pivotClientX !== undefined ? pivotClientX : rect.width / 2) - rect.left;
+        const py = (pivotClientY !== undefined ? pivotClientY : rect.height / 2) - rect.top;
+
+        const worldX = (px - state.camera.x) / state.camera.zoom;
+        const worldY = (py - state.camera.y) / state.camera.zoom;
+
+        state.camera.zoom = clamped;
+        state.camera.x = px - worldX * clamped;
+        state.camera.y = py - worldY * clamped;
+        scheduleCameraUpdate();
+      }
+
+      function fitAllItems() {
+        if (state.cards.length === 0 && state.zones.length === 0 && state.notes.length === 0) {
+          state.camera.zoom = 1;
+          state.camera.x = Math.round(viewport.clientWidth / 2 - 700);
+          state.camera.y = Math.round(viewport.clientHeight / 2 - 450);
+          scheduleCameraUpdate();
+          return;
+        }
+
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+
+        state.cards.forEach(c => {
+          minX = Math.min(minX, c.x);
+          minY = Math.min(minY, c.y);
+          maxX = Math.max(maxX, c.x + c.width);
+          maxY = Math.max(maxY, c.y + c.width * 1.4);
+        });
+
+        state.zones.forEach(z => {
+          minX = Math.min(minX, z.x);
+          minY = Math.min(minY, z.y);
+          maxX = Math.max(maxX, z.x + z.width);
+          maxY = Math.max(maxY, z.y + z.height);
+        });
+
+        state.notes.forEach(n => {
+          minX = Math.min(minX, n.x);
+          minY = Math.min(minY, n.y);
+          maxX = Math.max(maxX, n.x + 200);
+          maxY = Math.max(maxY, n.y + 100);
+        });
+
+        const padding = 110;
+        const contentW = Math.max(200, maxX - minX);
+        const contentH = Math.max(200, maxY - minY);
+        const vw = viewport.clientWidth;
+        const vh = viewport.clientHeight;
+
+        const scaleX = (vw - padding * 2) / contentW;
+        const scaleY = (vh - padding * 2) / contentH;
+        const targetZoom = Math.min(1.2, Math.max(0.25, Math.min(scaleX, scaleY)));
+
+        const centerX = (minX + maxX) / 2;
+        const centerY = (minY + maxY) / 2;
+
+        state.camera.zoom = targetZoom;
+        state.camera.x = Math.round(vw / 2 - centerX * targetZoom);
+        state.camera.y = Math.round(vh / 2 - centerY * targetZoom);
+        scheduleCameraUpdate();
+      }
+
+      // --- Image Optimization Engine (createImageBitmap + Offscreen Canvas -> WebP/JPEG Blob) ---
+      const sharedCanvas = document.createElement('canvas');
+      const sharedCtx = sharedCanvas.getContext('2d', { alpha: true });
+
+      async function optimizeImageFile(file) {
+        // SVGs are tiny vector graphics; keep directly as Blob
+        if (file.type === 'image/svg+xml') {
+          return {
+            blob: file,
+            objectUrl: URL.createObjectURL(file)
+          };
+        }
+
+        try {
+          let sourceBitmap = null;
+          let srcWidth = 0;
+          let srcHeight = 0;
+
+          if (typeof createImageBitmap === 'function') {
+            sourceBitmap = await createImageBitmap(file);
+            srcWidth = sourceBitmap.width;
+            srcHeight = sourceBitmap.height;
+          } else {
+            // Fallback for older browsers
+            const tempUrl = URL.createObjectURL(file);
+            const img = await new Promise((resolve, reject) => {
+              const i = new Image();
+              i.onload = () => resolve(i);
+              i.onerror = reject;
+              i.src = tempUrl;
+            });
+            URL.revokeObjectURL(tempUrl);
+            sourceBitmap = img;
+            srcWidth = img.naturalWidth || img.width;
+            srcHeight = img.naturalHeight || img.height;
+          }
+
+          // Calculate downscaled dimensions (max 600px on longest edge)
+          const longestEdge = Math.max(srcWidth, srcHeight);
+          const scale = longestEdge > MAX_TEXTURE_EDGE ? MAX_TEXTURE_EDGE / longestEdge : 1;
+          const targetW = Math.max(1, Math.round(srcWidth * scale));
+          const targetH = Math.max(1, Math.round(srcHeight * scale));
+
+          sharedCanvas.width = targetW;
+          sharedCanvas.height = targetH;
+          sharedCtx.clearRect(0, 0, targetW, targetH);
+          sharedCtx.imageSmoothingEnabled = true;
+          sharedCtx.imageSmoothingQuality = 'high';
+          sharedCtx.drawImage(sourceBitmap, 0, 0, targetW, targetH);
+
+          if (sourceBitmap && typeof sourceBitmap.close === 'function') {
+            sourceBitmap.close();
+          }
+
+          // Preserve alpha transparency with WebP (or PNG fallback if WebP unsupported)
+          const mimeType = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/webp';
+          const optimizedBlob = await new Promise((resolve) => {
+            sharedCanvas.toBlob(
+              (b) => resolve(b || file),
+              mimeType,
+              TEXTURE_QUALITY
+            );
+          });
+
+          return {
+            blob: optimizedBlob,
+            objectUrl: URL.createObjectURL(optimizedBlob)
+          };
+        } catch (err) {
+          // Safe fallback to original file blob
+          return {
+            blob: file,
+            objectUrl: URL.createObjectURL(file)
+          };
+        }
+      }
+
+      // --- IndexedDB Persistence Engine ---
+      function openDatabase() {
+        return new Promise((resolve, reject) => {
+          const req = indexedDB.open(DB_NAME, DB_VERSION);
+          req.onupgradeneeded = (e) => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains(STORE_NAME)) {
+              db.createObjectStore(STORE_NAME);
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      }
+
+      let dbSaveTimeout = null;
+      function scheduleAutoSave() {
+        clearTimeout(dbSaveTimeout);
+        dbSaveTimeout = setTimeout(saveStateToIndexedDB, 350);
+      }
+
+      async function saveStateToIndexedDB() {
+        try {
+          const db = await openDatabase();
+          const serializedCards = state.cards.map(c => ({
+            id: c.id,
+            name: c.name,
+            blob: c.blob,
+            x: c.x,
+            y: c.y,
+            width: c.width,
+            rotation: c.rotation,
+            flipped: c.flipped,
+            locked: c.locked,
+            zIndex: c.zIndex
+          }));
+
+          const payload = {
+            theme: state.theme,
+            zones: state.zones,
+            notes: state.notes,
+            cards: serializedCards,
+            topZIndex: state.topZIndex
+          };
+
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            const store = tx.objectStore(STORE_NAME);
+            store.put(payload, 'current_mat');
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          });
+        } catch (err) {
+          console.warn('IndexedDB save skipped:', err);
+        }
+      }
+
+      async function loadStateFromIndexedDB() {
+        try {
+          const db = await openDatabase();
+          const payload = await new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readonly');
+            const store = tx.objectStore(STORE_NAME);
+            const req = store.get('current_mat');
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+          });
+
+          if (!payload || !Array.isArray(payload.cards)) return false;
+
+          // Revoke any old object URLs before restoring
+          state.cards.forEach(c => {
+            if (c.objectUrl && c.objectUrl.startsWith('blob:')) URL.revokeObjectURL(c.objectUrl);
+          });
+
+          state.cards = payload.cards.map(c => ({
+            ...c,
+            objectUrl: c.blob instanceof Blob ? URL.createObjectURL(c.blob) : (c.src || '')
+          }));
+          state.zones = Array.isArray(payload.zones) ? payload.zones : [];
+          state.notes = Array.isArray(payload.notes) ? payload.notes : [];
+          state.topZIndex = payload.topZIndex || 20;
+
+          if (payload.theme) {
+            applyThemeClass(payload.theme);
+          }
+          return true;
+        } catch (err) {
+          return false;
+        }
+      }
+
+      // --- Sample SVG Card Blobs (Zero external image requests) ---
+      function createSampleCardBlob(title, subtitle, accentColor, bgTop, bgBottom, symbol) {
+        const svg = `
+          <svg xmlns="http://www.w3.org/2000/svg" width="300" height="420" viewBox="0 0 300 420">
+            <defs>
+              <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="${bgTop}"/>
+                <stop offset="100%" stop-color="${bgBottom}"/>
+              </linearGradient>
+            </defs>
+            <rect width="300" height="420" rx="20" fill="url(#bg)"/>
+            <rect x="12" y="12" width="276" height="396" rx="14" fill="none" stroke="${accentColor}" stroke-width="3" stroke-opacity="0.75"/>
+            <rect x="26" y="64" width="248" height="190" rx="10" fill="rgba(15,23,42,0.45)" stroke="${accentColor}" stroke-opacity="0.35"/>
+            <text x="150" y="175" font-family="Inter, sans-serif" font-size="68" text-anchor="middle" fill="${accentColor}">${symbol}</text>
+            <text x="30" y="45" font-family="Inter, sans-serif" font-size="18" font-weight="700" fill="#f8fafc">${title}</text>
+            <rect x="26" y="272" width="248" height="116" rx="10" fill="rgba(15,23,42,0.55)"/>
+            <text x="38" y="302" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="${accentColor}">${subtitle}</text>
+            <text x="38" y="328" font-family="Inter, sans-serif" font-size="12" fill="#cbd5e1">GPU-accelerated 60fps+ mat.</text>
+            <text x="38" y="348" font-family="Inter, sans-serif" font-size="12" fill="#cbd5e1">Double-click to rotate 90°.</text>
+            <text x="38" y="368" font-family="Inter, sans-serif" font-size="12" fill="#94a3b8">Drop folders or cards anywhere!</text>
+          </svg>
+        `.trim();
+        const blob = new Blob([svg], { type: 'image/svg+xml' });
+        return { blob, objectUrl: URL.createObjectURL(blob) };
+      }
+
+      const CARD_BACK_URL = (() => {
+        const svg = `
+          <svg xmlns="http://www.w3.org/2000/svg" width="300" height="420" viewBox="0 0 300 420">
+            <rect width="300" height="420" rx="20" fill="#1e293b"/>
+            <rect x="14" y="14" width="272" height="392" rx="14" fill="none" stroke="#38bdf8" stroke-width="3" stroke-dasharray="8 6"/>
+            <circle cx="150" cy="210" r="56" fill="none" stroke="#38bdf8" stroke-width="3" stroke-opacity="0.6"/>
+            <circle cx="150" cy="210" r="24" fill="#38bdf8" fill-opacity="0.25"/>
+          </svg>
+        `.trim();
+        return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+      })();
+
+      function initDefaultBoard() {
+        state.zones = [
+          { id: generateId('zone'), label: 'MAIN BOARD / MAP AREA', x: 360, y: 160, width: 680, height: 340 },
+          { id: generateId('zone'), label: 'DECK / HAND', x: 360, y: 530, width: 680, height: 230 }
+        ];
+
+        state.notes = [
+          { id: generateId('note'), text: 'Tip: Shift+Drag on empty mat to box-select multiple cards, or click "Folder" to load an entire directory!', color: 'amber', x: 1070, y: 160 }
+        ];
+
+        const samples = [
+          {
+            name: 'Aether Scout',
+            asset: createSampleCardBlob('Aether Scout', 'Unit • Rank I', '#38bdf8', '#0f172a', '#1e3a8a', '✦'),
+            x: 410,
+            y: 215
+          },
+          {
+            name: 'Forest Relic',
+            asset: createSampleCardBlob('Forest Relic', 'Artifact • Map Node', '#34d399', '#052e16', '#14532d', '❖'),
+            x: 615,
+            y: 215
+          },
+          {
+            name: 'Ember Strike',
+            asset: createSampleCardBlob('Ember Strike', 'Action • Spell', '#fbbf24', '#451a03', '#78350f', '☀'),
+            x: 820,
+            y: 215
+          }
+        ];
+
+        samples.forEach((s, idx) => {
+          state.cards.push({
+            id: generateId('card'),
+            name: s.name,
+            blob: s.asset.blob,
+            objectUrl: s.asset.objectUrl,
+            x: s.x,
+            y: s.y,
+            width: state.defaultCardWidth,
+            rotation: 0,
+            flipped: false,
+            locked: false,
+            zIndex: ++state.topZIndex + idx
+          });
+        });
+      }
+
+      // --- Selection UI Sync ---
+      function updateSelectionToolbar() {
+        const count = state.selectedCardIds.size;
+        if (count === 0) {
+          selectionToolbar.classList.add('hidden');
+          return;
+        }
+        selectionToolbar.classList.remove('hidden');
+        selectedCountBadge.textContent = count === 1 ? '1 Card' : `${count} Cards`;
+
+        const firstId = Array.from(state.selectedCardIds)[0];
+        const card = state.cards.find(c => c.id === firstId);
+        if (card) {
+          cardScaleSlider.value = card.width;
+        }
+      }
+
+      function syncCardSelectionClasses() {
+        cardDomMap.forEach((el, id) => {
+          el.classList.toggle('selected', state.selectedCardIds.has(id));
+        });
+      }
+
+      // --- Incremental DOM Rendering (Avoids full innerHTML rebuilds during drag) ---
+      function createCardElement(card) {
+        const el = document.createElement('div');
+        el.className = `play-card ${state.selectedCardIds.has(card.id) ? 'selected' : ''} ${card.locked ? 'locked' : ''}`;
+        el.style.width = `${card.width}px`;
+        el.style.zIndex = card.zIndex;
+        el.dataset.id = card.id;
+        applyCardTransform(el, card);
+
+        const img = document.createElement('img');
+        img.src = card.flipped ? CARD_BACK_URL : card.objectUrl;
+        img.alt = card.name || 'Card';
+        img.draggable = false;
+        img.decoding = 'async';
+        el.appendChild(img);
+
+        if (card.locked) {
+          const badge = document.createElement('div');
+          badge.className = 'lock-badge absolute top-1.5 right-1.5 bg-slate-900/85 text-amber-400 p-1 rounded-md shadow pointer-events-none';
+          badge.innerHTML = `<svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`;
+          el.appendChild(badge);
+        }
+
+        // Double-click to rotate 90°
+        el.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          if (card.locked) return;
+          card.rotation = (card.rotation + 90) % 360;
+          applyCardTransform(el, card);
+          scheduleAutoSave();
+        });
+
+        // Pointer Down -> rAF-Batched Drag with Pointer Capture
+        el.addEventListener('pointerdown', (e) => {
+          if (state.isSpacePressed || e.button === 1) return; // Allow panning when Space or Middle-Click is held
+          if (e.button !== 0 && e.pointerType === 'mouse') return;
+          e.stopPropagation();
+
+          state.selectedZoneId = null;
+          state.selectedNoteId = null;
+          syncZoneAndNoteSelectionClasses();
+
+          if (e.shiftKey) {
+            if (state.selectedCardIds.has(card.id)) {
+              state.selectedCardIds.delete(card.id);
+            } else {
+              state.selectedCardIds.add(card.id);
+            }
+          } else if (!state.selectedCardIds.has(card.id)) {
+            state.selectedCardIds.clear();
+            state.selectedCardIds.add(card.id);
+          }
+
+          card.zIndex = ++state.topZIndex;
+          el.style.zIndex = card.zIndex;
+          syncCardSelectionClasses();
+          updateSelectionToolbar();
+
+          if (card.locked) return;
+
+          el.setPointerCapture(e.pointerId);
+          document.body.classList.add('is-interacting');
+
+          const startWorld = screenToWorld(e.clientX, e.clientY);
+          const movingItems = state.cards
+            .filter(c => state.selectedCardIds.has(c.id) && !c.locked)
+            .map(c => {
+              const domEl = cardDomMap.get(c.id);
+              if (domEl) domEl.classList.add('dragging');
+              return { card: c, origX: c.x, origY: c.y, domEl };
+            });
+
+          let latestClientX = e.clientX;
+          let latestClientY = e.clientY;
+          let dragRafPending = false;
+
+          const updateDragFrame = () => {
+            dragRafPending = false;
+            const currWorld = screenToWorld(latestClientX, latestClientY);
+            const dx = currWorld.x - startWorld.x;
+            const dy = currWorld.y - startWorld.y;
+
+            for (let i = 0; i < movingItems.length; i++) {
+              const item = movingItems[i];
+              item.card.x = snapValue(item.origX + dx);
+              item.card.y = snapValue(item.origY + dy);
+              if (item.domEl) {
+                applyCardTransform(item.domEl, item.card);
+              }
+            }
+          };
+
+          const onPointerMove = (moveEvent) => {
+            latestClientX = moveEvent.clientX;
+            latestClientY = moveEvent.clientY;
+            if (!dragRafPending) {
+              dragRafPending = true;
+              requestAnimationFrame(updateDragFrame);
+            }
+          };
+
+          const onPointerUp = (upEvent) => {
+            if (el.hasPointerCapture(upEvent.pointerId)) {
+              el.releasePointerCapture(upEvent.pointerId);
+            }
+            document.body.classList.remove('is-interacting');
+            for (let i = 0; i < movingItems.length; i++) {
+              if (movingItems[i].domEl) movingItems[i].domEl.classList.remove('dragging');
+            }
+            el.removeEventListener('pointermove', onPointerMove);
+            el.removeEventListener('pointerup', onPointerUp);
+            el.removeEventListener('pointercancel', onPointerUp);
+            scheduleAutoSave();
+          };
+
+          el.addEventListener('pointermove', onPointerMove);
+          el.addEventListener('pointerup', onPointerUp);
+          el.addEventListener('pointercancel', onPointerUp);
+        });
+
+        return el;
+      }
+
+      function renderCards() {
+        const activeIds = new Set(state.cards.map(c => c.id));
+        // Remove stale DOM nodes
+        cardDomMap.forEach((el, id) => {
+          if (!activeIds.has(id)) {
+            el.remove();
+            cardDomMap.delete(id);
+          }
+        });
+
+        // Create or update existing DOM nodes
+        state.cards.forEach((card) => {
+          let el = cardDomMap.get(card.id);
+          if (!el) {
+            el = createCardElement(card);
+            cardDomMap.set(card.id, el);
+            cardsLayer.appendChild(el);
+          } else {
+            el.style.width = `${card.width}px`;
+            el.style.zIndex = card.zIndex;
+            el.classList.toggle('selected', state.selectedCardIds.has(card.id));
+            el.classList.toggle('locked', card.locked);
+            applyCardTransform(el, card);
+
+            const img = el.querySelector('img');
+            const targetSrc = card.flipped ? CARD_BACK_URL : card.objectUrl;
+            if (img && img.src !== targetSrc) {
+              img.src = targetSrc;
+            }
+
+            let badge = el.querySelector('.lock-badge');
+            if (card.locked && !badge) {
+              badge = document.createElement('div');
+              badge.className = 'lock-badge absolute top-1.5 right-1.5 bg-slate-900/85 text-amber-400 p-1 rounded-md shadow pointer-events-none';
+              badge.innerHTML = `<svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`;
+              el.appendChild(badge);
+            } else if (!card.locked && badge) {
+              badge.remove();
+            }
+          }
+        });
+
+        updatePerfStatsDisplay();
+      }
+
+      function syncZoneAndNoteSelectionClasses() {
+        zoneDomMap.forEach((el, id) => {
+          el.classList.toggle('selected', state.selectedZoneId === id);
+        });
+        noteDomMap.forEach((el, id) => {
+          el.classList.toggle('selected', state.selectedNoteId === id);
+        });
+      }
+
+      function renderZones() {
+        zonesLayer.innerHTML = '';
+        zoneDomMap.clear();
+
+        state.zones.forEach((zone) => {
+          const el = document.createElement('div');
+          el.className = `play-zone ${state.selectedZoneId === zone.id ? 'selected' : ''}`;
+          applyZoneTransform(el, zone);
+          el.dataset.id = zone.id;
+
+          const header = document.createElement('div');
+          header.className = 'flex items-center justify-between px-3 py-1.5 text-xs font-bold tracking-wider uppercase opacity-75';
+          header.style.color = state.theme === 'mat-grid' ? '#334155' : '#cbd5e1';
+
+          const labelSpan = document.createElement('span');
+          labelSpan.textContent = zone.label;
+          labelSpan.title = 'Double-click to rename zone';
+
+          const delBtn = document.createElement('button');
+          delBtn.innerHTML = '&times;';
+          delBtn.className = 'text-base leading-none px-1.5 py-0.5 rounded hover:bg-rose-500/20 hover:text-rose-400 cursor-pointer';
+          delBtn.title = 'Remove zone';
+          delBtn.addEventListener('pointerdown', (e) => {
+            e.stopPropagation();
+            state.zones = state.zones.filter(z => z.id !== zone.id);
+            renderZones();
+            scheduleAutoSave();
+          });
+
+          header.appendChild(labelSpan);
+          header.appendChild(delBtn);
+          el.appendChild(header);
+
+          const resizeHandle = document.createElement('div');
+          resizeHandle.className = 'zone-resize-handle';
+          el.appendChild(resizeHandle);
+
+          el.addEventListener('dblclick', async (e) => {
+            e.stopPropagation();
+            const newName = await showDialog({
+              title: 'Rename Zone',
+              message: 'Enter a label for this playmat zone:',
+              showInput: true,
+              defaultValue: zone.label,
+              confirmText: 'Save'
+            });
+            if (newName && newName.trim()) {
+              zone.label = newName.trim();
+              renderZones();
+              scheduleAutoSave();
+            }
+          });
+
+          el.addEventListener('pointerdown', (e) => {
+            if (state.isSpacePressed || e.button === 1) return;
+            if (e.button !== 0 && e.pointerType === 'mouse') return;
+            e.stopPropagation();
+
+            state.selectedCardIds.clear();
+            state.selectedNoteId = null;
+            state.selectedZoneId = zone.id;
+            updateSelectionToolbar();
+            syncCardSelectionClasses();
+            syncZoneAndNoteSelectionClasses();
+
+            el.setPointerCapture(e.pointerId);
+            document.body.classList.add('is-interacting');
+
+            const startWorld = screenToWorld(e.clientX, e.clientY);
+            const isResizing = e.target === resizeHandle;
+            const origX = zone.x;
+            const origY = zone.y;
+            const origW = zone.width;
+            const origH = zone.height;
+
+            let latestX = e.clientX;
+            let latestY = e.clientY;
+            let rafPending = false;
+
+            const updateFrame = () => {
+              rafPending = false;
+              const currWorld = screenToWorld(latestX, latestY);
+              const dx = currWorld.x - startWorld.x;
+              const dy = currWorld.y - startWorld.y;
+
+              if (isResizing) {
+                zone.width = Math.max(140, snapValue(origW + dx));
+                zone.height = Math.max(100, snapValue(origH + dy));
+              } else {
+                zone.x = snapValue(origX + dx);
+                zone.y = snapValue(origY + dy);
+              }
+              applyZoneTransform(el, zone);
+            };
+
+            const onPointerMove = (moveEvent) => {
+              latestX = moveEvent.clientX;
+              latestY = moveEvent.clientY;
+              if (!rafPending) {
+                rafPending = true;
+                requestAnimationFrame(updateFrame);
+              }
+            };
+
+            const onPointerUp = (upEvent) => {
+              if (el.hasPointerCapture(upEvent.pointerId)) {
+                el.releasePointerCapture(upEvent.pointerId);
+              }
+              document.body.classList.remove('is-interacting');
+              el.removeEventListener('pointermove', onPointerMove);
+              el.removeEventListener('pointerup', onPointerUp);
+              el.removeEventListener('pointercancel', onPointerUp);
+              scheduleAutoSave();
+            };
+
+            el.addEventListener('pointermove', onPointerMove);
+            el.addEventListener('pointerup', onPointerUp);
+            el.addEventListener('pointercancel', onPointerUp);
+          });
+
+          zoneDomMap.set(zone.id, el);
+          zonesLayer.appendChild(el);
+        });
+      }
+
+      function renderNotes() {
+        notesLayer.innerHTML = '';
+        noteDomMap.clear();
+
+        state.notes.forEach((note) => {
+          const el = document.createElement('div');
+          el.className = `play-note bg-amber-200/95 text-slate-900 border border-amber-400/80 ${state.selectedNoteId === note.id ? 'selected' : ''}`;
+          applyNoteTransform(el, note);
+          el.dataset.id = note.id;
+
+          const topBar = document.createElement('div');
+          topBar.className = 'flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-amber-900/70 mb-1';
+          topBar.innerHTML = `<span>Note</span>`;
+
+          const delBtn = document.createElement('button');
+          delBtn.innerHTML = '&times;';
+          delBtn.className = 'text-sm leading-none px-1 rounded hover:bg-amber-900/15 text-amber-950 cursor-pointer';
+          delBtn.title = 'Delete note';
+          delBtn.addEventListener('pointerdown', (e) => {
+            e.stopPropagation();
+            state.notes = state.notes.filter(n => n.id !== note.id);
+            renderNotes();
+            scheduleAutoSave();
+          });
+
+          topBar.appendChild(delBtn);
+
+          const bodyText = document.createElement('div');
+          bodyText.className = 'text-xs font-medium leading-snug whitespace-pre-wrap break-words';
+          bodyText.textContent = note.text;
+          bodyText.title = 'Double-click to edit note';
+
+          el.appendChild(topBar);
+          el.appendChild(bodyText);
+
+          el.addEventListener('dblclick', async (e) => {
+            e.stopPropagation();
+            const updated = await showDialog({
+              title: 'Edit Sticky Note',
+              message: 'Update note text:',
+              showInput: true,
+              defaultValue: note.text,
+              confirmText: 'Save'
+            });
+            if (updated && updated.trim()) {
+              note.text = updated.trim();
+              bodyText.textContent = note.text;
+              scheduleAutoSave();
+            }
+          });
+
+          el.addEventListener('pointerdown', (e) => {
+            if (state.isSpacePressed || e.button === 1) return;
+            if (e.button !== 0 && e.pointerType === 'mouse') return;
+            e.stopPropagation();
+
+            state.selectedCardIds.clear();
+            state.selectedZoneId = null;
+            state.selectedNoteId = note.id;
+            updateSelectionToolbar();
+            syncCardSelectionClasses();
+            syncZoneAndNoteSelectionClasses();
+
+            el.setPointerCapture(e.pointerId);
+            document.body.classList.add('is-interacting');
+
+            const startWorld = screenToWorld(e.clientX, e.clientY);
+            const origX = note.x;
+            const origY = note.y;
+            let latestX = e.clientX;
+            let latestY = e.clientY;
+            let rafPending = false;
+
+            const updateFrame = () => {
+              rafPending = false;
+              const currWorld = screenToWorld(latestX, latestY);
+              note.x = snapValue(origX + (currWorld.x - startWorld.x));
+              note.y = snapValue(origY + (currWorld.y - startWorld.y));
+              applyNoteTransform(el, note);
+            };
+
+            const onPointerMove = (moveEvent) => {
+              latestX = moveEvent.clientX;
+              latestY = moveEvent.clientY;
+              if (!rafPending) {
+                rafPending = true;
+                requestAnimationFrame(updateFrame);
+              }
+            };
+
+            const onPointerUp = (upEvent) => {
+              if (el.hasPointerCapture(upEvent.pointerId)) {
+                el.releasePointerCapture(upEvent.pointerId);
+              }
+              document.body.classList.remove('is-interacting');
+              el.removeEventListener('pointermove', onPointerMove);
+              el.removeEventListener('pointerup', onPointerUp);
+              el.removeEventListener('pointercancel', onPointerUp);
+              scheduleAutoSave();
+            };
+
+            el.addEventListener('pointermove', onPointerMove);
+            el.addEventListener('pointerup', onPointerUp);
+            el.addEventListener('pointercancel', onPointerUp);
+          });
+
+          noteDomMap.set(note.id, el);
+          notesLayer.appendChild(el);
+        });
+      }
+
+      // --- Viewport Panning & Marquee Box Selection ---
+      viewport.addEventListener('pointerdown', (e) => {
+        const isMiddleButton = e.button === 1;
+        const isLeftButton = e.button === 0 || e.pointerType !== 'mouse';
+        if (!isMiddleButton && !isLeftButton) return;
+
+        // Shift + Left Drag on background triggers Marquee Box Selection
+        if (isLeftButton && e.shiftKey && !state.isSpacePressed) {
+          e.preventDefault();
+          viewport.setPointerCapture(e.pointerId);
+          document.body.classList.add('is-interacting');
+
+          const startClientX = e.clientX;
+          const startClientY = e.clientY;
+          marqueeBox.style.display = 'block';
+          marqueeBox.style.left = `${startClientX}px`;
+          marqueeBox.style.top = `${startClientY}px`;
+          marqueeBox.style.width = '0px';
+          marqueeBox.style.height = '0px';
+
+          const onMarqueeMove = (moveEvent) => {
+            const minX = Math.min(startClientX, moveEvent.clientX);
+            const minY = Math.min(startClientY, moveEvent.clientY);
+            const width = Math.abs(moveEvent.clientX - startClientX);
+            const height = Math.abs(moveEvent.clientY - startClientY);
+
+            marqueeBox.style.left = `${minX}px`;
+            marqueeBox.style.top = `${minY}px`;
+            marqueeBox.style.width = `${width}px`;
+            marqueeBox.style.height = `${height}px`;
+
+            const topLeftWorld = screenToWorld(minX, minY);
+            const bottomRightWorld = screenToWorld(minX + width, minY + height);
+
+            state.selectedCardIds.clear();
+            state.cards.forEach(c => {
+              const cardRight = c.x + c.width;
+              const cardBottom = c.y + c.width * 1.4;
+              const intersects =
+                c.x < bottomRightWorld.x &&
+                cardRight > topLeftWorld.x &&
+                c.y < bottomRightWorld.y &&
+                cardBottom > topLeftWorld.y;
+              if (intersects) {
+                state.selectedCardIds.add(c.id);
+              }
+            });
+            syncCardSelectionClasses();
+            updateSelectionToolbar();
+          };
+
+          const onMarqueeUp = (upEvent) => {
+            if (viewport.hasPointerCapture(upEvent.pointerId)) {
+              viewport.releasePointerCapture(upEvent.pointerId);
+            }
+            document.body.classList.remove('is-interacting');
+            marqueeBox.style.display = 'none';
+            viewport.removeEventListener('pointermove', onMarqueeMove);
+            viewport.removeEventListener('pointerup', onMarqueeUp);
+            viewport.removeEventListener('pointercancel', onMarqueeUp);
+          };
+
+          viewport.addEventListener('pointermove', onMarqueeMove);
+          viewport.addEventListener('pointerup', onMarqueeUp);
+          viewport.addEventListener('pointercancel', onMarqueeUp);
+          return;
+        }
+
+        // Standard Background Panning
+        if (state.selectedCardIds.size > 0 || state.selectedZoneId || state.selectedNoteId) {
+          state.selectedCardIds.clear();
+          state.selectedZoneId = null;
+          state.selectedNoteId = null;
+          updateSelectionToolbar();
+          syncCardSelectionClasses();
+          syncZoneAndNoteSelectionClasses();
+        }
+
+        viewport.setPointerCapture(e.pointerId);
+        viewport.classList.remove('cursor-grab');
+        viewport.classList.add('cursor-grabbing');
+        document.body.classList.add('is-interacting');
+
+        const startX = e.clientX - state.camera.x;
+        const startY = e.clientY - state.camera.y;
+
+        const onPanMove = (moveEvent) => {
+          state.camera.x = moveEvent.clientX - startX;
+          state.camera.y = moveEvent.clientY - startY;
+          scheduleCameraUpdate();
+        };
+
+        const onPanUp = (upEvent) => {
+          if (viewport.hasPointerCapture(upEvent.pointerId)) {
+            viewport.releasePointerCapture(upEvent.pointerId);
+          }
+          document.body.classList.remove('is-interacting');
+          viewport.classList.remove('cursor-grabbing');
+          viewport.classList.add('cursor-grab');
+          viewport.removeEventListener('pointermove', onPanMove);
+          viewport.removeEventListener('pointerup', onPanUp);
+          viewport.removeEventListener('pointercancel', onPanUp);
+        };
+
+        viewport.addEventListener('pointermove', onPanMove);
+        viewport.addEventListener('pointerup', onPanUp);
+        viewport.addEventListener('pointercancel', onPanUp);
+      });
+
+      viewport.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const zoomFactor = e.deltaY < 0 ? 1.12 : 0.89;
+        setZoom(state.camera.zoom * zoomFactor, e.clientX, e.clientY);
+      }, { passive: false });
+
+      zoomInBtn.addEventListener('click', () => setZoom(state.camera.zoom * 1.18));
+      zoomOutBtn.addEventListener('click', () => setZoom(state.camera.zoom * 0.85));
+      fitAllBtn.addEventListener('click', fitAllItems);
+
+      // --- Batch Image Processing (File Picker, Folder Upload, Drag & Drop) ---
+      async function processImageFiles(files, dropClientX, dropClientY) {
+        const imageFiles = Array.from(files).filter(f => f.type.startsWith('image/'));
+        if (imageFiles.length === 0) {
+          showToast('No image files found in selection.');
+          return;
+        }
+
+        uploadProgressPill.classList.remove('hidden');
+        uploadProgressPill.classList.add('flex');
+        uploadProgressText.textContent = `Optimizing 0 / ${imageFiles.length} cards...`;
+
+        const spawnCenter = (dropClientX !== undefined && dropClientY !== undefined)
+          ? screenToWorld(dropClientX, dropClientY)
+          : screenToWorld(viewport.clientWidth / 2, viewport.clientHeight / 2);
+
+        // Arrange newly added cards in a clean grid based on batch count
+        const cols = Math.min(10, Math.max(4, Math.ceil(Math.sqrt(imageFiles.length))));
+        const spacingX = state.defaultCardWidth + 22;
+        const spacingY = Math.round(state.defaultCardWidth * 1.4) + 24;
+        const startOffsetX = -((Math.min(imageFiles.length, cols) - 1) * spacingX) / 2;
+        const startOffsetY = -((Math.ceil(imageFiles.length / cols) - 1) * spacingY) / 2;
+
+        // Process in small chunks so the UI remains 100% responsive even for 100+ files
+        const CHUNK_SIZE = 6;
+        for (let i = 0; i < imageFiles.length; i += CHUNK_SIZE) {
+          const chunk = imageFiles.slice(i, i + CHUNK_SIZE);
+          const results = await Promise.all(chunk.map(file => optimizeImageFile(file)));
+
+          results.forEach((asset, chunkIdx) => {
+            const globalIdx = i + chunkIdx;
+            const file = chunk[chunkIdx];
+            const col = globalIdx % cols;
+            const row = Math.floor(globalIdx / cols);
+
+            state.cards.push({
+              id: generateId('card'),
+              name: file.name.replace(/\.[^/.]+$/, ''),
+              blob: asset.blob,
+              objectUrl: asset.objectUrl,
+              x: snapValue(Math.round(spawnCenter.x + startOffsetX + col * spacingX)),
+              y: snapValue(Math.round(spawnCenter.y + startOffsetY + row * spacingY)),
+              width: state.defaultCardWidth,
+              rotation: 0,
+              flipped: false,
+              locked: false,
+              zIndex: ++state.topZIndex
+            });
+          });
+
+          uploadProgressText.textContent = `Optimizing ${Math.min(i + CHUNK_SIZE, imageFiles.length)} / ${imageFiles.length} cards...`;
+          renderCards();
+        }
+
+        uploadProgressPill.classList.add('hidden');
+        uploadProgressPill.classList.remove('flex');
+        scheduleAutoSave();
+        showToast(`Loaded & optimized ${imageFiles.length} card${imageFiles.length > 1 ? 's' : ''}!`);
+      }
+
+      uploadCardsBtn.addEventListener('click', () => cardUploadInput.click());
+      cardUploadInput.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files.length > 0) {
+          processImageFiles(e.target.files);
+          cardUploadInput.value = '';
+        }
+      });
+
+      uploadFolderBtn.addEventListener('click', () => folderUploadInput.click());
+      folderUploadInput.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files.length > 0) {
+          processImageFiles(e.target.files);
+          folderUploadInput.value = '';
+        }
+      });
+
+      // Fullscreen Drag & Drop
+      let dragCounter = 0;
+      window.addEventListener('dragenter', (e) => {
+        e.preventDefault();
+        if (e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')) {
+          dragCounter++;
+          fileDropOverlay.classList.remove('hidden');
+          fileDropOverlay.classList.add('flex');
+        }
+      });
+
+      window.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        dragCounter--;
+        if (dragCounter <= 0) {
+          dragCounter = 0;
+          fileDropOverlay.classList.add('hidden');
+          fileDropOverlay.classList.remove('flex');
+        }
+      });
+
+      window.addEventListener('dragover', (e) => e.preventDefault());
+
+      window.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dragCounter = 0;
+        fileDropOverlay.classList.add('hidden');
+        fileDropOverlay.classList.remove('flex');
+        if (e.dataTransfer && e.dataTransfer.files.length > 0) {
+          processImageFiles(e.dataTransfer.files, e.clientX, e.clientY);
+        }
+      });
+
+      // --- Mat Theme & Grid Snap ---
+      function applyThemeClass(newTheme) {
+        viewport.classList.remove('mat-slate', 'mat-felt', 'mat-wood', 'mat-grid', 'mat-midnight');
+        viewport.classList.add(newTheme);
+        state.theme = newTheme;
+
+        document.querySelectorAll('.theme-btn').forEach(b => {
+          if (b.dataset.theme === newTheme) {
+            b.classList.replace('border-transparent', 'border-sky-400');
+          } else {
+            b.classList.replace('border-sky-400', 'border-transparent');
+          }
+        });
+      }
+
+      document.querySelectorAll('.theme-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          applyThemeClass(btn.dataset.theme);
+          renderZones();
+          scheduleAutoSave();
+        });
+      });
+
+      snapToggleBtn.addEventListener('click', () => {
+        state.snapToGrid = !state.snapToGrid;
+        snapToggleBtn.classList.toggle('border-sky-400', state.snapToGrid);
+        snapToggleBtn.classList.toggle('text-sky-300', state.snapToGrid);
+        const label = snapToggleBtn.querySelector('span');
+        if (label) label.textContent = `Snap: ${state.snapToGrid ? 'On' : 'Off'}`;
+        showToast(state.snapToGrid ? 'Grid snapping enabled' : 'Free positioning enabled');
+      });
+
+      cardScaleSlider.addEventListener('input', (e) => {
+        const val = parseInt(e.target.value, 10);
+        state.defaultCardWidth = val;
+        if (state.selectedCardIds.size > 0) {
+          state.cards.forEach(c => {
+            if (state.selectedCardIds.has(c.id)) {
+              c.width = val;
+              const domEl = cardDomMap.get(c.id);
+              if (domEl) domEl.style.width = `${val}px`;
+            }
+          });
+        }
+      });
+
+      cardScaleSlider.addEventListener('change', () => scheduleAutoSave());
+
+      // --- Add Mapping Zone & Sticky Note ---
+      addZoneBtn.addEventListener('click', async () => {
+        const label = await showDialog({
+          title: 'Create Mat Zone',
+          message: 'Name this region on your mat (e.g. Deck, Graveyard, North Region, Hand):',
+          showInput: true,
+          defaultValue: 'NEW ZONE',
+          confirmText: 'Add Zone'
+        });
+
+        if (!label || !label.trim()) return;
+
+        const center = screenToWorld(viewport.clientWidth / 2, viewport.clientHeight / 2);
+        state.zones.push({
+          id: generateId('zone'),
+          label: label.trim(),
+          x: snapValue(Math.round(center.x - 160)),
+          y: snapValue(Math.round(center.y - 110)),
+          width: 320,
+          height: 220
+        });
+        renderZones();
+        scheduleAutoSave();
+        showToast('Zone added — drag to move or pull bottom-right corner to resize');
+      });
+
+      addNoteBtn.addEventListener('click', async () => {
+        const text = await showDialog({
+          title: 'Add Sticky Note',
+          message: 'Enter a label, rule reminder, or story branch note:',
+          showInput: true,
+          defaultValue: 'Zone / Combo Note',
+          confirmText: 'Add Note'
+        });
+
+        if (!text || !text.trim()) return;
+
+        const center = screenToWorld(viewport.clientWidth / 2, viewport.clientHeight / 2);
+        state.notes.push({
+          id: generateId('note'),
+          text: text.trim(),
+          color: 'amber',
+          x: snapValue(Math.round(center.x - 90)),
+          y: snapValue(Math.round(center.y - 40))
+        });
+        renderNotes();
+        scheduleAutoSave();
+      });
+
+      // --- Selected Card Actions ---
+      function mutateSelectedCards(fn) {
+        if (state.selectedCardIds.size === 0) return;
+        state.cards.forEach(c => {
+          if (state.selectedCardIds.has(c.id)) fn(c);
+        });
+        renderCards();
+        scheduleAutoSave();
+      }
+
+      rotateLeftBtn.addEventListener('click', () => {
+        mutateSelectedCards(c => {
+          if (!c.locked) c.rotation = (c.rotation - 90 + 360) % 360;
+        });
+      });
+
+      rotateRightBtn.addEventListener('click', () => {
+        mutateSelectedCards(c => {
+          if (!c.locked) c.rotation = (c.rotation + 90) % 360;
+        });
+      });
+
+      flipCardBtn.addEventListener('click', () => {
+        mutateSelectedCards(c => {
+          c.flipped = !c.flipped;
+        });
+      });
+
+      duplicateCardBtn.addEventListener('click', () => {
+        const newIds = [];
+        state.cards.forEach(c => {
+          if (state.selectedCardIds.has(c.id)) {
+            const copy = {
+              ...c,
+              id: generateId('card'),
+              x: c.x + 28,
+              y: c.y + 28,
+              locked: false,
+              zIndex: ++state.topZIndex
+            };
+            state.cards.push(copy);
+            newIds.push(copy.id);
+          }
+        });
+        state.selectedCardIds = new Set(newIds);
+        renderCards();
+        updateSelectionToolbar();
+        scheduleAutoSave();
+        showToast('Card duplicated');
+      });
+
+      arrangeGridBtn.addEventListener('click', () => {
+        const selected = state.cards.filter(c => state.selectedCardIds.has(c.id) && !c.locked);
+        if (selected.length < 2) return;
+
+        // Sort by current visual position (top-to-bottom, left-to-right)
+        selected.sort((a, b) => (Math.abs(a.y - b.y) > 40 ? a.y - b.y : a.x - b.x));
+
+        const startX = selected[0].x;
+        const startY = selected[0].y;
+        const cols = Math.min(8, Math.ceil(Math.sqrt(selected.length)));
+        const stepX = selected[0].width + 18;
+        const stepY = Math.round(selected[0].width * 1.4) + 20;
+
+        selected.forEach((c, idx) => {
+          c.x = snapValue(startX + (idx % cols) * stepX);
+          c.y = snapValue(startY + Math.floor(idx / cols) * stepY);
+        });
+
+        renderCards();
+        scheduleAutoSave();
+        showToast(`Tidied ${selected.length} cards into grid`);
+      });
+
+      sendBackBtn.addEventListener('click', () => {
+        const minZ = state.cards.reduce((min, c) => Math.min(min, c.zIndex), 10);
+        mutateSelectedCards(c => {
+          c.zIndex = Math.max(1, minZ - 1);
+        });
+      });
+
+      lockCardBtn.addEventListener('click', () => {
+        mutateSelectedCards(c => {
+          c.locked = !c.locked;
+        });
+        showToast('Toggled card lock');
+      });
+
+      deleteSelectedBtn.addEventListener('click', () => {
+        if (state.selectedCardIds.size === 0) return;
+        state.cards = state.cards.filter(c => {
+          if (state.selectedCardIds.has(c.id)) {
+            if (c.objectUrl && c.objectUrl.startsWith('blob:')) {
+              URL.revokeObjectURL(c.objectUrl);
+            }
+            return false;
+          }
+          return true;
+        });
+        state.selectedCardIds.clear();
+        renderCards();
+        updateSelectionToolbar();
+        scheduleAutoSave();
+        showToast('Removed selected card(s)');
+      });
+
+      // Keyboard Shortcuts & Spacebar Pan Mode
+      window.addEventListener('keydown', (e) => {
+        if (modalBackdrop.classList.contains('flex')) return;
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+
+        if (e.code === 'Space' && !state.isSpacePressed) {
+          state.isSpacePressed = true;
+          viewport.style.cursor = 'grab';
+        } else if ((e.key === 'Delete' || e.key === 'Backspace') && state.selectedCardIds.size > 0) {
+          e.preventDefault();
+          deleteSelectedBtn.click();
+        } else if (e.key.toLowerCase() === 'q' && state.selectedCardIds.size > 0) {
+          rotateLeftBtn.click();
+        } else if (e.key.toLowerCase() === 'e' && state.selectedCardIds.size > 0) {
+          rotateRightBtn.click();
+        } else if (e.key.toLowerCase() === 'f' && state.selectedCardIds.size > 0) {
+          flipCardBtn.click();
+        } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && state.selectedCardIds.size > 0) {
+          e.preventDefault();
+          duplicateCardBtn.click();
+        } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+          e.preventDefault();
+          state.selectedCardIds = new Set(state.cards.map(c => c.id));
+          syncCardSelectionClasses();
+          updateSelectionToolbar();
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        if (e.code === 'Space') {
+          state.isSpacePressed = false;
+          viewport.style.cursor = '';
+        }
+      });
+
+      // --- JSON Export / Import / Clear ---
+      function blobToDataURL(blob) {
+        return new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.readAsDataURL(blob);
+        });
+      }
+
+      saveLayoutBtn.addEventListener('click', async () => {
+        showToast('Preparing export file...');
+        const exportedCards = await Promise.all(state.cards.map(async (c) => ({
+          id: c.id,
+          name: c.name,
+          src: c.blob instanceof Blob ? await blobToDataURL(c.blob) : c.objectUrl,
+          x: c.x,
+          y: c.y,
+          width: c.width,
+          rotation: c.rotation,
+          flipped: c.flipped,
+          locked: c.locked,
+          zIndex: c.zIndex
+        })));
+
+        const exportData = {
+          version: 2,
+          exportedAt: new Date().toISOString(),
+          theme: state.theme,
+          zones: state.zones,
+          notes: state.notes,
+          cards: exportedCards
+        };
+
+        const blob = new Blob([JSON.stringify(exportData)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `card-mat-layout-${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('Exported layout JSON!');
+      });
+
+      loadLayoutBtn.addEventListener('click', () => layoutUploadInput.click());
+      layoutUploadInput.addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = async (ev) => {
+          try {
+            const parsed = JSON.parse(ev.target.result);
+            if (!Array.isArray(parsed.cards)) throw new Error('Invalid format');
+
+            // Convert imported data URLs into optimized Blobs + ObjectURLs
+            const importedCards = await Promise.all(parsed.cards.map(async (c) => {
+              let blob = null;
+              let objectUrl = c.src || '';
+              if (c.src && c.src.startsWith('data:')) {
+                const res = await fetch(c.src);
+                blob = await res.blob();
+                objectUrl = URL.createObjectURL(blob);
+              }
+              return {
+                id: c.id || generateId('card'),
+                name: c.name || 'Card',
+                blob,
+                objectUrl,
+                x: c.x || 0,
+                y: c.y || 0,
+                width: c.width || state.defaultCardWidth,
+                rotation: c.rotation || 0,
+                flipped: !!c.flipped,
+                locked: !!c.locked,
+                zIndex: c.zIndex || 10
+              };
+            }));
+
+            state.cards.forEach(c => {
+              if (c.objectUrl && c.objectUrl.startsWith('blob:')) URL.revokeObjectURL(c.objectUrl);
+            });
+
+            state.cards = importedCards;
+            state.zones = Array.isArray(parsed.zones) ? parsed.zones : [];
+            state.notes = Array.isArray(parsed.notes) ? parsed.notes : [];
+            state.topZIndex = state.cards.reduce((max, c) => Math.max(max, c.zIndex || 1), 10) + 1;
+            state.selectedCardIds.clear();
+
+            if (parsed.theme) {
+              applyThemeClass(parsed.theme);
+            }
+            renderZones();
+            renderNotes();
+            renderCards();
+            updateSelectionToolbar();
+            scheduleAutoSave();
+            fitAllItems();
+            showToast('Layout imported!');
+          } catch (err) {
+            showToast('Could not read that layout file.');
+          }
+        };
+        reader.readAsText(file);
+        layoutUploadInput.value = '';
+      });
+
+      clearMatBtn.addEventListener('click', async () => {
+        const confirmed = await showDialog({
+          title: 'Clear the Mat?',
+          message: 'This will remove all cards, zones, and notes currently on the playmat.',
+          confirmText: 'Clear Everything'
+        });
+        if (!confirmed) return;
+
+        state.cards.forEach(c => {
+          if (c.objectUrl && c.objectUrl.startsWith('blob:')) URL.revokeObjectURL(c.objectUrl);
+        });
+
+        state.cards = [];
+        state.zones = [];
+        state.notes = [];
+        state.selectedCardIds.clear();
+        state.selectedZoneId = null;
+        state.selectedNoteId = null;
+
+        renderZones();
+        renderNotes();
+        renderCards();
+        updateSelectionToolbar();
+        saveStateToIndexedDB();
+        showToast('Mat cleared');
+      });
+
+      // --- Initialize App ---
+      window.addEventListener('load', async () => {
+        const restored = await loadStateFromIndexedDB();
+        if (!restored) {
+          initDefaultBoard();
+        }
+        renderZones();
+        renderNotes();
+        renderCards();
+        fitAllItems();
+      });
+    })();
+  </script>
+</body>
+</html>
