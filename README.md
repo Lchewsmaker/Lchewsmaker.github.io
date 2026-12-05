@@ -1,2 +1,3 @@
 # Lchewsmakers.github.io
-html webpage hosting test :)
+
+Just a MTG set building tool made by Gemini for personal use.
